@@ -1,0 +1,6 @@
+{
+  "name": "kahin-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kahin icin FotMob mac detayi araci sunucusu (Vercel Edge)"
+}
