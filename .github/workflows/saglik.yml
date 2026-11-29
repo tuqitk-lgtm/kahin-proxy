@@ -5,6 +5,10 @@ on:
   schedule:
     - cron: '5 * * * *'
   workflow_dispatch:
+  # bakım rutini kontrol-iste.txt'yi değiştirerek kontrolü hemen yeniden çalıştırabilir
+  push:
+    branches: [main]
+    paths: ['kontrol-iste.txt']
 permissions:
   contents: write
 concurrency:
