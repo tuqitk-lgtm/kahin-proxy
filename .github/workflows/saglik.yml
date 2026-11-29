@@ -1,0 +1,47 @@
+name: kahin-saglik
+# Saatte bir: tam internet erişimiyle sağlık kontrolü + kaynak örnekleri -> `saglik` dalı.
+# Claude bakım rutini bu dosyaları raw.githubusercontent.com üzerinden okur.
+on:
+  schedule:
+    - cron: '5 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: kahin-saglik
+  cancel-in-progress: true
+jobs:
+  kontrol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: tuqitk-lgtm/kahin
+          path: kahin-site
+      - name: Sağlık kontrolü ve örnekler
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p out/ornek
+          set +e
+          python3 tools/saglik.py --repo kahin-site > out/cikti.txt 2>&1
+          echo "cikis=$?" >> out/cikti.txt
+          set -e
+          tail -n 1 out/cikti.txt
+          grep -E '^\{' out/cikti.txt | tail -n 1 > out/rapor.json || true
+          python3 tools/ornek.py out/ornek
+          cat out/cikti.txt
+      - name: saglik dalına yaz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd out
+          git init -q -b saglik
+          git config user.name kahin-saglik
+          git config user.email kahin-saglik@users.noreply.github.com
+          date -u +%Y-%m-%dT%H:%M:%SZ > zaman.txt
+          git add -A
+          git commit -q -m "saglik $(cat zaman.txt)"
+          git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" saglik
