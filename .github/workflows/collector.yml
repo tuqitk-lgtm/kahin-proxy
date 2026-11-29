@@ -3,6 +3,10 @@ on:
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
+  # bakım rutini restart.txt'yi değiştirerek toplayıcıyı yeniden başlatabilir
+  push:
+    branches: [main]
+    paths: ['restart.txt', 'collector.py', '.github/workflows/collector.yml']
 permissions:
   contents: write
 concurrency:
