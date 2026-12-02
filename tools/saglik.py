@@ -2,13 +2,14 @@
 Çalıştır:  python3 -I tools/saglik.py --repo <kahin deposunun yolu>
 Çıktı: her kontrol için OK / UYARI / HATA satırları ve en sonda JSON özet. Çıkış kodu: 0 = sorun yok, 1 = HATA var.
 """
-import json, re, subprocess, sys, time, datetime, urllib.request, gzip
+import json, re, subprocess, sys, time, datetime, urllib.request, urllib.error, gzip
 
 UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
 ORIGIN = 'https://tuqitk-lgtm.github.io'
 SITE = 'https://tuqitk-lgtm.github.io/kahin/'
 RAW = 'https://raw.githubusercontent.com/tuqitk-lgtm/kahin-proxy/data'
 results = []
+FOTMOB_KAPALI = False
 
 
 def get(url, as_json=True, headers=None):
@@ -101,8 +102,15 @@ def mackolik():
 
 # ---------- FotMob ----------
 def fotmob():
+    global FOTMOB_KAPALI
     d = today_ist().strftime('%Y%m%d')
-    j, h = get(f'https://www.fotmob.com/api/data/matches?date={d}&timezone=Europe%2FIstanbul&ccode3=TUR')
+    try:
+        j, h = get(f'https://www.fotmob.com/api/data/matches?date={d}&timezone=Europe%2FIstanbul&ccode3=TUR')
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            FOTMOB_KAPALI = True
+            return 'OK', f'FotMob API erişimi kapalı ({e.code}) — Aralık 2026 itibarıyla kimlik doğrulama istiyor; uygulamada kasıtlı devre dışı, Maçkolik + ESPN çalışıyor. Atlatmaya çalışma.'
+        raise
     if h.get('Access-Control-Allow-Origin') != '*': return 'HATA', 'FotMob liste CORS izni yok'
     L = j.get('leagues') or []
     n = sum(len(l.get('matches', [])) for l in L)
@@ -115,6 +123,7 @@ def fotmob():
 
 # ---------- FotMob toplayıcısı ----------
 def collector():
+    if FOTMOB_KAPALI: return 'OK', 'toplayıcı devre dışı (FotMob API kapalı)'
     idx, _ = get(f'{RAW}/index.json?t={int(time.time())}')
     age = time.time() - idx['updatedAt'] / 1000
     info = ''
@@ -138,6 +147,7 @@ def collector():
 
 
 def collector_sample():
+    if FOTMOB_KAPALI: return 'OK', 'atlandı (FotMob API kapalı)'
     idx, _ = get(f'{RAW}/index.json?t={int(time.time())}')
     if not idx['ids']: return 'UYARI', 'toplayıcıda dosya yok (canlı maç olmayabilir)'
     d, _ = get(f'{RAW}/m/{idx["ids"][-1]}.json?t={int(time.time())}')

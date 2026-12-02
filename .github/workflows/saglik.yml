@@ -1,51 +1,53 @@
 name: kahin-saglik
-# Saatte bir: tam internet erişimiyle sağlık kontrolü + kaynak örnekleri -> `saglik` dalı.
-# Claude bakım rutini bu dosyaları raw.githubusercontent.com üzerinden okur.
+# Saatte bir sağlık kontrolü + kaynak örnekleri -> `saglik` dalı. Claude bakım rutini bunları okur.
+# GitHub'ın zamanlanmış çalıştırmaları seyrek ve gecikmeli olabildiği için iş kendini zincirler:
+# ~5,5 saat boyunca saatte bir kontrol yapar, bitince kendini yeniden başlatır. Cron yalnızca yedektir.
 on:
   schedule:
-    - cron: '5 * * * *'
+    - cron: '5 */6 * * *'
   workflow_dispatch:
-  # bakım rutini kontrol-iste.txt'yi değiştirerek kontrolü hemen yeniden çalıştırabilir
   push:
     branches: [main]
-    paths: ['kontrol-iste.txt']
+    paths: ['kontrol-iste.txt', 'tools/**', '.github/workflows/saglik.yml']
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: kahin-saglik
   cancel-in-progress: true
 jobs:
   kontrol:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: tuqitk-lgtm/kahin
-          path: kahin-site
-      - name: Sağlık kontrolü ve örnekler
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          mkdir -p out/ornek
-          set +e
-          python3 tools/saglik.py --repo kahin-site > out/cikti.txt 2>&1
-          echo "cikis=$?" >> out/cikti.txt
-          set -e
-          tail -n 1 out/cikti.txt
-          grep -E '^\{' out/cikti.txt | tail -n 1 > out/rapor.json || true
-          python3 tools/ornek.py out/ornek
-          cat out/cikti.txt
-      - name: saglik dalına yaz
+      - name: Saatlik kontrol döngüsü (6 tur)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cd out
-          git init -q -b saglik
-          git config user.name kahin-saglik
-          git config user.email kahin-saglik@users.noreply.github.com
-          date -u +%Y-%m-%dT%H:%M:%SZ > zaman.txt
-          git add -A
-          git commit -q -m "saglik $(cat zaman.txt)"
-          git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" saglik
+          for tur in 1 2 3 4 5 6; do
+            rm -rf out kahin-site
+            git clone -q --depth 1 https://github.com/tuqitk-lgtm/kahin kahin-site
+            mkdir -p out/ornek
+            set +e
+            python3 tools/saglik.py --repo kahin-site > out/cikti.txt 2>&1
+            echo "cikis=$?" >> out/cikti.txt
+            set -e
+            grep -E '^\{' out/cikti.txt | tail -n 1 > out/rapor.json || true
+            python3 tools/ornek.py out/ornek || true
+            ( cd out
+              git init -q -b saglik
+              git config user.name kahin-saglik
+              git config user.email kahin-saglik@users.noreply.github.com
+              date -u +%Y-%m-%dT%H:%M:%SZ > zaman.txt
+              git add -A
+              git commit -q -m "saglik $(cat zaman.txt)"
+              git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" saglik )
+            echo "tur $tur tamam: $(cat out/zaman.txt) $(head -c 120 out/rapor.json)"
+            if [ "$tur" -lt 6 ]; then sleep 3300; fi
+          done
+      - name: Kendini yeniden başlat
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run kahin-saglik -R "${GITHUB_REPOSITORY}" || echo "yeniden baslatilamadi, cron devralacak"
