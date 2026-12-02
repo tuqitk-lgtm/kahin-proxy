@@ -1,9 +1,5 @@
 {
-  "aciklama": "Kahin bildirim ayarları. konu: ntfy.sh konusu (iPhone'daki ntfy uygulamasında bu konuya abone olunur). ligler: tüm maçları bildirilen ligler. turk_takimlari: Avrupa kupaları ve milli maçlarda Türk takımlarını da izle.",
-  "konu": "kahin-iuy8ttvrn56r",
-  "ligler": ["tur.1"],
-  "turk_takimlari": true,
-  "kupalar": ["uefa.champions", "uefa.europa", "uefa.europa.conf", "uefa.nations", "fifa.worldq.uefa", "fifa.world"],
-  "sabah_ozeti_saat": 10,
-  "one_cikan_sonuclari": true
+  "aciklama": "Kahin kişisel bildirim ayarları. Her telefon kendi ntfy konusunu üretir ve favori takım/maç/lig tercihlerini kayit_konusu'na yollar; servis bunları okuyup bildirimleri yalnızca ilgili kişinin konusuna gönderir.",
+  "kayit_konusu": "kahin-kayit-a5ti3olj05",
+  "sabah_ozeti_saat": 10
 }

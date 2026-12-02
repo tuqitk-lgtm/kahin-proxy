@@ -2,8 +2,8 @@
 //  1) Tahmin kaydı / Canlı Karne: 46 ligdeki maçları başlamadan önce uygulamanın KENDİ modeliyle (aynı kod, 5000 simülasyon)
 //     tahmin eder, kaydeder; maç bitince gerçek sonucu işler. Kayıt maç başladığında dondurulur (sonradan değiştirilemez).
 //  2) Günün öne çıkanları: bugünkü en yüksek olasılıklı 5 tahmin.
-//  3) Bildirimler (ntfy.sh): ilk 11'ler açıklandı, maç başladı, gol, kırmızı kart, devre, maç sonu (+ Kahin tahmini tuttu mu),
-//     sabah özeti. Uydurma veri yok: her şey ESPN + Maçkolik'ten.
+//  3) Kişiye özel bildirimler (ntfy.sh): her telefon kendi konusunu ve favori takım/maç/liglerini kayıt konusuna yollar.
+//     İlk 11'ler, başlama, gol, kırmızı kart, devre (güncel Kahin olasılığı), maç sonu (+ tahmin tuttu mu), sabah özeti. Uydurma veri yok: her şey ESPN + Maçkolik'ten.
 // Çalıştır: node tools/servis.mjs <kahin-site klasörü> <çıktı klasörü>
 //   Ortam: SURE_DK (varsayılan 330), TEK_TUR=1 (tek tur çalış ve çık), BILDIRIM=0 (bildirim gönderme), PUSH_KOMUT (çıktıyı yayınlayan komut)
 import fs from 'node:fs';
@@ -43,6 +43,9 @@ const engine = await imp('js/engine.js');
 const analysis = await imp('js/analysis.js');
 const config = await imp('js/config.js');
 const kayit = await imp('js/kayit.js');
+const world = await imp('js/world.js');
+const model = await imp('js/model.js');
+const live = await imp('js/live.js');
 
 // ---------- yardımcılar ----------
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -68,19 +71,22 @@ const gonderildi = new Set(durum.gonderilen);
 const byId = new Map(kayitlar.map((k) => [k.id, k]));
 let degisti = false;
 
-// ---------- bildirim ----------
-async function bildir(anahtar, { baslik, mesaj, etiket = [], tik, oncelik = 3 }) {
-  if (gonderildi.has(anahtar)) return;
-  gonderildi.add(anahtar); durum.gonderilen.push(anahtar); degisti = true;
-  log('BİLDİRİM', baslik, '|', mesaj.replace(/\n/g, ' / ').slice(0, 140));
-  if (!BILDIRIM || !CFG.konu) return;
-  try {
-    const r = await fetch('https://ntfy.sh/', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topic: CFG.konu, title: baslik, message: mesaj, tags: etiket, click: tik || APP, priority: oncelik }),
-    });
-    if (!r.ok) log('ntfy hata', r.status, await r.text());
-  } catch (e) { log('ntfy hata', e.message); }
+// ---------- bildirim (her abonenin kendi konusuna) ----------
+async function bildir(konular, anahtar, { baslik, mesaj, etiket = [], tik, oncelik = 3 }) {
+  for (const konu of konular) {
+    const k = `${konu}|${anahtar}`;
+    if (gonderildi.has(k)) continue;
+    gonderildi.add(k); durum.gonderilen.push(k); degisti = true;
+    log('BİLDİRİM', konu.slice(0, 11) + '…', baslik, '|', mesaj.replace(/\n/g, ' / ').slice(0, 120));
+    if (!BILDIRIM) continue;
+    try {
+      const r = await fetch('https://ntfy.sh/', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: konu, title: baslik, message: mesaj, tags: etiket, click: tik || APP, priority: oncelik }),
+      });
+      if (!r.ok) log('ntfy hata', r.status, (await r.text()).slice(0, 200));
+    } catch (e) { log('ntfy hata', e.message); }
+  }
 }
 const macLink = (slug, id) => `${APP}#/m/${encodeURIComponent(slug)}/${id}`;
 
@@ -110,6 +116,7 @@ function kaydet(rec) {
 }
 
 const sonTahminTuru = { t: 0 };
+let bugunMaclari = [];
 async function tahminTuru() {
   const t0 = Date.now();
   const gunler = [istYmd(), addDays(istYmd(), 1)];
@@ -121,6 +128,7 @@ async function tahminTuru() {
       for (const m of list) adaylar.push({ slug: L.slug, m });
     }
   }
+  bugunMaclari = adaylar.map(({ slug, m }) => ({ slug, id: m.id, hi: m.home.id, di: m.away.id, date: m.date }));
   // sonuçları işle / durumları güncelle
   for (const { m } of adaylar) {
     const k = byId.get(m.id);
@@ -193,8 +201,11 @@ function yaz() {
   const son = kayitlar.filter((k) => Date.parse(k.t) > Date.now() - 4 * 864e5).sort((a, b) => a.t.localeCompare(b.t));
   writeJSON('karne.json', { ...ozet, kayitlar: son });
   writeJSON('tum.json', { guncel: ozet.guncel, kayitlar });
-  durum.gonderilen = durum.gonderilen.slice(-3000);
+  durum.gonderilen = durum.gonderilen.slice(-20000);
+  if (Object.keys(durum.izlenen || {}).length > 20000) durum.izlenen = {};
+  if (Object.keys(durum.olaylar).length > 3000) durum.olaylar = {};
   writeJSON('durum.json', durum);
+  writeJSON('aboneler.json', Object.fromEntries(aboneler));
   fs.writeFileSync(path.join(OUT, 'zaman.txt'), ozet.guncel + '\n');
 }
 let sonYayin = 0;
@@ -206,51 +217,89 @@ function yayinla(zorla = false) {
   }
 }
 
-// ---------- canlı izleme ve bildirimler ----------
-let turkIds = new Set();
-async function turkTakimlari() {
+// ---------- abonelikler (her telefonun kendi ntfy konusu ve favorileri) ----------
+// Uygulama tercihleri kayıt konusuna yollar: { v:1, konu, sabah, ligler:[slug], takimlar:[id], maclar:[[kaynak, lig, id]] }
+const aboneler = new Map(Object.entries(readJSON('aboneler.json', {})));
+const KONU_RE = /^kahin-u-[a-z0-9]{12}$/;
+async function kayitlariOku() {
+  if (!CFG.kayit_konusu) return;
+  const since = durum.kayitSince || '24h';
+  let txt;
   try {
-    const st = await api.getStandings('tur.1');
-    turkIds = new Set(st.groups.flatMap((g) => g.entries.map((e) => e.team.id)));
-  } catch (e) { log('Türk takımları alınamadı', e.message); }
+    const r = await fetch(`https://ntfy.sh/${CFG.kayit_konusu}/json?poll=1&since=${encodeURIComponent(since)}`);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    txt = await r.text();
+  } catch (e) { log('kayıt okunamadı', e.message); return; }
+  for (const line of txt.split('\n')) {
+    if (!line.trim()) continue;
+    let m, b;
+    try { m = JSON.parse(line); if (m.event !== 'message') continue; b = JSON.parse(m.message); } catch { continue; }
+    durum.kayitSince = m.id; degisti = true;
+    if (!b || b.v !== 1 || !KONU_RE.test(b.konu || '')) continue;
+    const str = (x, re) => (typeof x === 'string' && re.test(x) ? x : null);
+    const ab = {
+      sabah: !!b.sabah,
+      ligler: (b.ligler || []).map((x) => str(x, /^[a-z0-9._]{2,30}$/)).filter(Boolean).slice(0, 20),
+      takimlar: (b.takimlar || []).map((x) => str(String(x), /^\d{1,9}$/)).filter(Boolean).slice(0, 60),
+      maclar: (b.maclar || []).filter((x) => Array.isArray(x) && (x[0] === 'e' || x[0] === 'mk') && /^\d{1,12}$/.test(String(x[2]))).map((x) => [x[0], String(x[1] || '').slice(0, 30), String(x[2])]).slice(0, 80),
+      t: m.time,
+    };
+    const bos = !ab.sabah && !ab.ligler.length && !ab.takimlar.length && !ab.maclar.length;
+    if (bos) aboneler.delete(b.konu); else aboneler.set(b.konu, ab);
+    log('abonelik güncellendi', b.konu.slice(0, 11) + '…', `lig ${ab.ligler.length}, takım ${ab.takimlar.length}, maç ${ab.maclar.length}`);
+  }
+  // 60 gündür uygulamayı açmayan aboneliği bırak (uygulama açılınca günde bir yenilenir)
+  for (const [k, a] of aboneler) if (Date.now() / 1000 - (a.t || 0) > 60 * 86400) aboneler.delete(k);
 }
-const izlenen = (slug, ev) => {
-  if ((CFG.ligler || []).includes(slug)) return true;
-  if (!CFG.turk_takimlari || !(CFG.kupalar || []).includes(slug)) return false;
-  return ev.competitors.some((c) => turkIds.has(String(c.team.id)) || /^T(ü|u)rk(iye|ey)$/i.test(c.team.displayName || ''));
-};
-const isim = (c) => config.trName(c.team.displayName) || c.team.displayName;
+function alicilar(slug, ev) {
+  const ids = ev.competitions[0].competitors.map((c) => String(c.team.id));
+  const out = [];
+  for (const [konu, a] of aboneler) {
+    if (a.ligler.includes(slug) || ids.some((i) => a.takimlar.includes(i)) || a.maclar.some((x) => x[0] === 'e' && x[2] === String(ev.id))) out.push(konu);
+  }
+  return out;
+}
+const mkAlicilar = (id) => [...aboneler].filter(([, a]) => a.maclar.some((x) => x[0] === 'mk' && x[2] === String(id))).map(([k]) => k);
 
+// ---------- canlı izleme ve bildirimler ----------
+const isim = (c) => config.trName(c.team.displayName) || c.team.displayName;
 function kahinSatiri(id) {
   const k = byId.get(id);
   if (!k || !k.a) return '';
   return `Kahin: ${kayit.KOD_AD[k.a[0]] || k.a[0]} ${yuzde(k.a[1])} · skor ${k.sk}`;
 }
+// Devre arası: maç öncesi gol beklentisi + mevcut skorla kalan 50 dakikanın simülasyonu
+function devreSatiri(lh, la, h, a, redH = 0, redA = 0) {
+  if (!(lh > 0 && la > 0)) return '';
+  const p = live.inPlay({ lh, la, minute: 47, score: { h, a }, redH, redA, n: 5000, seed: 11 });
+  return `Kahin (devre, 5000 sim.): 1 ${yuzde(p.home)} · X ${yuzde(p.draw)} · 2 ${yuzde(p.away)} · en olası skor ${p.top[0].score}`;
+}
 
-async function ilk11Kontrol(slug, ev) {
-  const ko = Date.parse(ev.date);
-  const kalan = ko - Date.now();
+async function ilk11Kontrol(slug, ev, konular) {
+  const kalan = Date.parse(ev.date) - Date.now();
   if (kalan > 110 * 60e3 || kalan < -10 * 60e3) return;
   const anahtar = `11:${ev.id}`;
-  if (gonderildi.has(anahtar)) return;
-  const sonKontrol = durum.olaylar[ev.id] && durum.olaylar[ev.id].k11;
-  if (sonKontrol && Date.now() - sonKontrol < 3 * 60e3) return;
-  (durum.olaylar[ev.id] = durum.olaylar[ev.id] || {}).k11 = Date.now();
+  if (konular.every((k) => gonderildi.has(`${k}|${anahtar}`))) return;
+  const o = (durum.olaylar[ev.id] = durum.olaylar[ev.id] || {});
+  if (o.k11 && Date.now() - o.k11 < 3 * 60e3) return;
+  o.k11 = Date.now();
   const s = await api.getSummary(slug, ev.id, { force: true });
   if (!s.lineups || !s.lineups[s.home.id] || !s.lineups[s.away.id]) return;
   const H = s.lineups[s.home.id], A = s.lineups[s.away.id];
   if (H.starters.length < 11 || A.starters.length < 11) return;
-  // ilk 11'lerle tahmini hemen tazele
-  try { kaydet(await tahminEt(slug, { id: ev.id, date: ev.date })); } catch (e) { log('11 sonrası tahmin hatası', e.message); }
+  if (!o.t11) { // ilk 11'lerle tahmini bir kez tazele
+    o.t11 = 1;
+    try { kaydet(await tahminEt(slug, { id: ev.id, date: ev.date })); } catch (e) { log('11 sonrası tahmin hatası', e.message); }
+  }
   const sirala = (L) => [...L.starters].sort((a, b) => (a.place || 99) - (b.place || 99)).map((p) => p.name).join(', ');
-  await bildir(anahtar, {
+  await bildir(konular, anahtar, {
     baslik: `📋 İlk 11'ler: ${s.home.name} - ${s.away.name}`,
     mesaj: `${s.home.name}${H.formation ? ` (${H.formation})` : ''}: ${sirala(H)}\n\n${s.away.name}${A.formation ? ` (${A.formation})` : ''}: ${sirala(A)}\n\nBaşlama ${saat(ev.date)}. ${kahinSatiri(ev.id)}`,
     etiket: ['clipboard'], tik: macLink(slug, ev.id), oncelik: 4,
   });
 }
 
-async function canliTur(slug, ev) {
+async function canliTur(slug, ev, konular) {
   const c = ev.competitions[0];
   const h = c.competitors.find((x) => x.homeAway === 'home'), a = c.competitors.find((x) => x.homeAway === 'away');
   const st = c.status.type, id = ev.id;
@@ -258,45 +307,50 @@ async function canliTur(slug, ev) {
   const hs = +h.score || 0, as = +a.score || 0;
   const o = (durum.olaylar[id] = durum.olaylar[id] || {});
   const link = macLink(slug, id);
-  if (st.state === 'pre') { await ilk11Kontrol(slug, ev); return; }
-
-  if (!o.basladi) {
-    o.basladi = 1; degisti = true;
-    // servis maç ortasında başladıysa: geçmiş golleri tekrar bildirme
-    if (st.state === 'in' && (hs + as === 0) && !gonderildi.has(`bas:${id}`)) {
-      await bildir(`bas:${id}`, { baslik: `▶️ Başladı: ${H} - ${A}`, mesaj: kahinSatiri(id) || 'Maç başladı.', etiket: ['soccer'], tik: link });
+  if (st.state === 'pre') { await ilk11Kontrol(slug, ev, konular); return; }
+  const kirmizilar = (c.details || []).filter((d) => d.redCard);
+  // Bu aboneye bu maç için hiç bildirim gitmediyse ve maç zaten ilerlemişse: geçmişi tekrar bildirme
+  const yeni = konular.filter((k) => !(durum.izlenen || {})[`${k}|${id}`]);
+  if (yeni.length) {
+    durum.izlenen = durum.izlenen || {};
+    for (const k of yeni) {
+      durum.izlenen[`${k}|${id}`] = 1;
+      const sessiz = (x) => { gonderildi.add(`${k}|${x}`); durum.gonderilen.push(`${k}|${x}`); };
+      if (hs + as > 0 || st.state === 'post' || st.name === 'STATUS_HALFTIME' || (c.status.period || 1) > 1 || (c.status.clock || 0) > 300) {
+        sessiz(`bas:${id}`);
+        for (let i = 0; i <= hs; i++) for (let j = 0; j <= as; j++) sessiz(`gol:${id}:${i}-${j}`);
+        for (let i = 1; i <= kirmizilar.length; i++) sessiz(`kk:${id}:${i}`);
+        if (st.name === 'STATUS_HALFTIME' || (c.status.period || 1) > 1) sessiz(`iy:${id}`);
+        if (st.state === 'post') sessiz(`ms:${id}`);
+      }
     }
-    o.skor = [hs, as];
-    o.kirmizi = (c.details || []).filter((d) => d.redCard).length;
-    // servis ilk kez bitmiş bir maç görüyorsa eski "maç sonu" bildirimini gönderme
-    if (st.state === 'post') { gonderildi.add(`ms:${id}`); durum.gonderilen.push(`ms:${id}`); }
+    degisti = true;
   }
-  if (st.state === 'in' || st.state === 'post') {
-    const [ph, pa] = o.skor || [0, 0];
-    if (hs + as > ph + pa) {
-      const goller = (c.details || []).filter((d) => d.scoringPlay);
-      const son = goller[goller.length - 1];
-      const kim = son ? (son.athletesInvolved || []).map((x) => x.displayName).join(', ') : '';
-      const dk = son && son.clock ? son.clock.displayValue : (c.status.displayClock || '');
-      const takim = son && String(son.team && son.team.id) === String(a.team.id) ? A : H;
-      const tur = son ? (son.ownGoal ? ' (kendi kalesine)' : son.penaltyKick ? ' (penaltı)' : '') : '';
-      await bildir(`gol:${id}:${hs}-${as}`, {
-        baslik: `⚽ GOL! ${H} ${hs}-${as} ${A}`,
-        mesaj: `${dk} ${takim}${kim ? ' · ' + kim : ''}${tur}`.trim(), etiket: ['soccer'], tik: link, oncelik: 4,
-      });
-    } else if (hs + as < ph + pa) {
-      await bildir(`iptal:${id}:${hs}-${as}:${ph}-${pa}`, { baslik: `❌ Gol iptal: ${H} ${hs}-${as} ${A}`, mesaj: 'Skor düzeltildi (VAR).', etiket: ['no_entry'], tik: link });
-    }
-    o.skor = [hs, as];
-    const kirmizilar = (c.details || []).filter((d) => d.redCard);
-    if (kirmizilar.length > (o.kirmizi || 0)) {
-      const d = kirmizilar[kirmizilar.length - 1];
-      const takim = String(d.team && d.team.id) === String(a.team.id) ? A : H;
-      await bildir(`kk:${id}:${kirmizilar.length}`, { baslik: `🟥 Kırmızı kart: ${takim}`, mesaj: `${d.clock ? d.clock.displayValue : ''} ${(d.athletesInvolved || []).map((x) => x.displayName).join(', ')} · ${H} ${hs}-${as} ${A}`.trim(), etiket: ['red_square'], tik: link });
-    }
-    o.kirmizi = kirmizilar.length;
+  await bildir(konular, `bas:${id}`, { baslik: `▶️ Başladı: ${H} - ${A}`, mesaj: kahinSatiri(id) || 'Maç başladı.', etiket: ['soccer'], tik: link });
+  const [ph, pa] = o.skor || [hs, as];
+  if (hs + as > 0 && hs + as >= ph + pa) {
+    const goller = (c.details || []).filter((d) => d.scoringPlay);
+    const son = goller[goller.length - 1];
+    const kim = son ? (son.athletesInvolved || []).map((x) => x.displayName).join(', ') : '';
+    const dk = son && son.clock ? son.clock.displayValue : (c.status.displayClock || '');
+    const takim = son && String(son.team && son.team.id) === String(a.team.id) ? A : H;
+    const tur = son ? (son.ownGoal ? ' (kendi kalesine)' : son.penaltyKick ? ' (penaltı)' : '') : '';
+    await bildir(konular, `gol:${id}:${hs}-${as}`, { baslik: `⚽ GOL! ${H} ${hs}-${as} ${A}`, mesaj: `${dk} ${takim}${kim ? ' · ' + kim : ''}${tur}`.trim(), etiket: ['soccer'], tik: link, oncelik: 4 });
+  } else if (hs + as < ph + pa) {
+    await bildir(konular, `iptal:${id}:${hs}-${as}:${ph}-${pa}`, { baslik: `❌ Gol iptal: ${H} ${hs}-${as} ${A}`, mesaj: 'Skor düzeltildi (VAR).', etiket: ['no_entry'], tik: link });
   }
-  if (st.name === 'STATUS_HALFTIME') await bildir(`iy:${id}`, { baslik: `⏸ Devre: ${H} ${hs}-${as} ${A}`, mesaj: kahinSatiri(id) || 'İlk yarı bitti.', etiket: ['pause_button'], tik: link, oncelik: 2 });
+  o.skor = [hs, as];
+  if (kirmizilar.length) {
+    const d = kirmizilar[kirmizilar.length - 1];
+    const takim = String(d.team && d.team.id) === String(a.team.id) ? A : H;
+    await bildir(konular, `kk:${id}:${kirmizilar.length}`, { baslik: `🟥 Kırmızı kart: ${takim}`, mesaj: `${d.clock ? d.clock.displayValue : ''} ${(d.athletesInvolved || []).map((x) => x.displayName).join(', ')} · ${H} ${hs}-${as} ${A}`.trim(), etiket: ['red_square'], tik: link });
+  }
+  if (st.name === 'STATUS_HALFTIME') {
+    const k = byId.get(id);
+    const redH = kirmizilar.filter((d) => String(d.team && d.team.id) === String(h.team.id)).length;
+    const satir = k && k.x ? devreSatiri(k.x[0], k.x[1], hs, as, redH, kirmizilar.length - redH) : '';
+    await bildir(konular, `iy:${id}`, { baslik: `⏸ Devre: ${H} ${hs}-${as} ${A}`, mesaj: satir || kahinSatiri(id) || 'İlk yarı bitti.', etiket: ['pause_button'], tik: link, oncelik: 3 });
+  }
   if (st.state === 'post' && st.completed) {
     const k = byId.get(id);
     let sonuc = '';
@@ -306,12 +360,61 @@ async function canliTur(slug, ev) {
       const gol = k.g && k.g[0] ? kayit.tuttu(k.g[0], hs, as) : null;
       sonuc = `Kahin: ${kayit.KOD_AD[k.a[0]]} ${ok ? '✅ tuttu' : '❌ tutmadı'}${gol != null ? ` · ${kayit.KOD_AD[k.g[0]]} ${gol ? '✅' : '❌'}` : ''} · tahmini skor ${k.sk}`;
     }
-    await bildir(`ms:${id}`, { baslik: `🏁 MS: ${H} ${hs}-${as} ${A}`, mesaj: sonuc || 'Maç bitti.', etiket: ['checkered_flag'], tik: link });
+    await bildir(konular, `ms:${id}`, { baslik: `🏁 MS: ${H} ${hs}-${as} ${A}`, mesaj: sonuc || 'Maç bitti.', etiket: ['checkered_flag'], tik: link });
+  }
+}
+
+// Maçkolik maçları (ESPN'de olmayan, "Tüm Dünya" listesinden takip edilenler): başlama, gol, devre, maç sonu
+async function mkTur() {
+  const istenen = new Set([...aboneler.values()].flatMap((a) => a.maclar.filter((x) => x[0] === 'mk').map((x) => x[2])));
+  if (!istenen.size) return;
+  const gunler = [istYmd(), addDays(istYmd(), -1)];
+  let rows = [];
+  for (const g of gunler) { try { rows.push(...(await world.fetchMackolik(g, { force: true }))); } catch (e) { log('Maçkolik', e.message); } }
+  for (const r of rows) {
+    if (!istenen.has(r.id)) continue;
+    const konular = mkAlicilar(r.id);
+    const id = 'mk' + r.id, link = `${APP}#/w/${encodeURIComponent('mk-' + r.id)}`;
+    const o = (durum.olaylar[id] = durum.olaylar[id] || {});
+    if (r.state === 'pre' || r.state === 'postponed') continue;
+    const hs = r.score ? r.score.h : 0, as = r.score ? r.score.a : 0;
+    const yeni = konular.filter((k) => !(durum.izlenen || {})[`${k}|${id}`]);
+    if (yeni.length) {
+      durum.izlenen = durum.izlenen || {};
+      for (const k of yeni) {
+        durum.izlenen[`${k}|${id}`] = 1;
+        if (hs + as > 0 || r.state === 'post' || r.detail === 'Devre' || parseInt(r.detail) > 5) {
+          const sessiz = (x) => { gonderildi.add(`${k}|${x}`); durum.gonderilen.push(`${k}|${x}`); };
+          sessiz(`bas:${id}`);
+          for (let i = 0; i <= hs; i++) for (let j = 0; j <= as; j++) sessiz(`gol:${id}:${i}-${j}`);
+          if (r.detail === 'Devre' || r.state === 'post' || parseInt(r.detail) > 45) sessiz(`iy:${id}`);
+          if (r.state === 'post') sessiz(`ms:${id}`);
+        }
+      }
+      degisti = true;
+    }
+    let lam = null;
+    if (r.odds) { try { lam = model.fitLambdasToMarket(model.impliedProbs(r.odds)); } catch { lam = null; } }
+    await bildir(konular, `bas:${id}`, { baslik: `▶️ Başladı: ${r.home} - ${r.away}`, mesaj: r.league || 'Maç başladı.', etiket: ['soccer'], tik: link });
+    if (hs + as > 0) await bildir(konular, `gol:${id}:${hs}-${as}`, { baslik: `⚽ GOL! ${r.home} ${hs}-${as} ${r.away}`, mesaj: `${r.detail || ''} · ${r.league || ''}`.trim(), etiket: ['soccer'], tik: link, oncelik: 4 });
+    if (r.detail === 'Devre') await bildir(konular, `iy:${id}`, { baslik: `⏸ Devre: ${r.home} ${hs}-${as} ${r.away}`, mesaj: (lam && devreSatiri(lam.lh, lam.la, hs, as)) || 'İlk yarı bitti.', etiket: ['pause_button'], tik: link });
+    if (r.state === 'post') await bildir(konular, `ms:${id}`, { baslik: `🏁 MS: ${r.home} ${hs}-${as} ${r.away}`, mesaj: r.league || 'Maç bitti.', etiket: ['checkered_flag'], tik: link });
+    o.skor = [hs, as];
   }
 }
 
 async function izlemeTuru() {
-  const ligler = [...new Set([...(CFG.ligler || []), ...(CFG.turk_takimlari ? CFG.kupalar || [] : [])])];
+  await kayitlariOku();
+  if (!aboneler.size) return;
+  // Hangi liglerin skor tablosu izlenecek: abonelerin ligleri + takip edilen maçların ligleri + favori takımların bugünkü maçlarının ligleri
+  const ligler = new Set();
+  const takimlar = new Set();
+  for (const a of aboneler.values()) {
+    a.ligler.forEach((l) => ligler.add(l));
+    a.maclar.filter((x) => x[0] === 'e' && x[1]).forEach((x) => ligler.add(x[1]));
+    a.takimlar.forEach((t) => takimlar.add(t));
+  }
+  for (const m of bugunMaclari) if (takimlar.has(m.hi) || takimlar.has(m.di)) ligler.add(m.slug);
   const gun = istYmd().replace(/-/g, '');
   const dun = addDays(istYmd(), -1).replace(/-/g, '');
   for (const slug of ligler) {
@@ -324,38 +427,41 @@ async function izlemeTuru() {
     for (const ev of events) {
       const ko = Date.parse(ev.date);
       if (ko - Date.now() > 3 * 3600e3 || Date.now() - ko > 5 * 3600e3) continue; // yalnızca yakın / süren maçlar
-      if (!izlenen(slug, ev)) continue;
-      try { await canliTur(slug, ev); } catch (e) { log('canlı', slug, ev.id, e.message); }
+      const konular = alicilar(slug, ev);
+      if (!konular.length) continue;
+      try { await canliTur(slug, ev, konular); } catch (e) { log('canlı', slug, ev.id, e.message); }
     }
   }
-  // öne çıkanların sonuçları
-  if (CFG.one_cikan_sonuclari) {
+  try { await mkTur(); } catch (e) { log('Maçkolik tur', e.message); }
+  // öne çıkanların sonuçları (sabah özetini açanlara)
+  const sabahcilar = [...aboneler].filter(([, a]) => a.sabah).map(([k]) => k);
+  if (sabahcilar.length) {
     const one = new Set(oneCikanlar(istYmd()));
     for (const k of kayitlar) {
       if (!one.has(k.id) || k.st !== 'post' || !k.s) continue;
       const ok = kayit.tuttu(k.a[0], k.s[0], k.s[1]);
-      await bildir(`one:${k.id}`, { baslik: `${ok ? '✅' : '❌'} Öne çıkan: ${k.h} ${k.s[0]}-${k.s[1]} ${k.d}`, mesaj: `Kahin: ${kayit.KOD_AD[k.a[0]]} ${yuzde(k.a[1])} ${ok ? 'tuttu' : 'tutmadı'}.`, etiket: ['star'], tik: macLink(k.l, k.id), oncelik: 2 });
+      await bildir(sabahcilar, `one:${k.id}`, { baslik: `${ok ? '✅' : '❌'} Öne çıkan: ${k.h} ${k.s[0]}-${k.s[1]} ${k.d}`, mesaj: `Kahin: ${kayit.KOD_AD[k.a[0]]} ${yuzde(k.a[1])} ${ok ? 'tuttu' : 'tutmadı'}.`, etiket: ['star'], tik: macLink(k.l, k.id), oncelik: 2 });
     }
   }
 }
 
 async function sabahOzeti() {
   const gun = istYmd();
-  if (istHour() < (CFG.sabah_ozeti_saat ?? 10) || gonderildi.has(`sabah:${gun}`)) return;
+  if (istHour() < (CFG.sabah_ozeti_saat ?? 10)) return;
+  const sabahcilar = [...aboneler].filter(([, a]) => a.sabah).map(([k]) => k);
+  if (!sabahcilar.length) return;
   const one = oneCikanlar(gun).map((id) => byId.get(id)).filter(Boolean);
   if (!one.length) return;
-  const dun = addDays(gun, -1);
-  const dunL = kayitlar.filter((k) => k.st === 'post' && istYmd(new Date(k.t)) === dun);
+  const dunL = kayitlar.filter((k) => k.st === 'post' && istYmd(new Date(k.t)) === addDays(gun, -1));
   const z = kayit.ozetle(dunL);
   const satirlar = one.map((k, i) => `${i + 1}) ${saat(k.t)} ${k.h} - ${k.d}: ${kayit.KOD_AD[k.a[0]]} ${yuzde(k.a[1])}`);
   const dunSatir = z.ana[1] ? `\n\nDün: ana tahmin ${z.ana[0]}/${z.ana[1]} tuttu, en güvenli seçim ${z.guv[0]}/${z.guv[1]}.` : '';
-  await bildir(`sabah:${gun}`, { baslik: '🌟 Kahin · Günün öne çıkanları', mesaj: satirlar.join('\n') + dunSatir + '\n\nOlasılıktır, kesinlik değildir.', etiket: ['star'], oncelik: 3 });
+  await bildir(sabahcilar, `sabah:${gun}`, { baslik: '🌟 Kahin · Günün öne çıkanları', mesaj: satirlar.join('\n') + dunSatir + '\n\nOlasılıktır, kesinlik değildir.', etiket: ['star'], oncelik: 3 });
 }
 
 // ---------- ana döngü ----------
 const bitis = Date.now() + SURE_DK * 60e3;
-await turkTakimlari();
-log(`servis başladı: ${kayitlar.length} kayıt, konu ${CFG.konu ? 'var' : 'yok'}, bildirim ${BILDIRIM ? 'açık' : 'kapalı'}`);
+log(`servis başladı: ${kayitlar.length} kayıt, ${aboneler.size} abone, bildirim ${BILDIRIM ? 'açık' : 'kapalı'}`);
 let tur = 0;
 while (true) {
   const t0 = Date.now();
@@ -367,7 +473,7 @@ while (true) {
   try { await sabahOzeti(); } catch (e) { log('sabah özeti hatası', e.message); }
   if (degisti && Date.now() - sonYayin > 5 * 60e3) yayinla();
   if (TEK_TUR || Date.now() > bitis) break;
-  if (++tur % 360 === 0) await turkTakimlari();
+  tur++;
   await sleep(Math.max(5e3, 60e3 - (Date.now() - t0)));
 }
 yayinla(true);
