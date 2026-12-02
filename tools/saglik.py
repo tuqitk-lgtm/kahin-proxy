@@ -36,7 +36,7 @@ def today_ist():
 
 # ---------- yayındaki site ----------
 def site():
-    files = ['', 'sw.js', 'js/app.js', 'js/api.js', 'js/world.js', 'js/fmdetail.js', 'js/views/livepane.js', 'js/views/wmatch.js', 'css/app.css']
+    files = ['', 'sw.js', 'js/app.js', 'js/api.js', 'js/world.js', 'js/fmdetail.js', 'js/views/livepane.js', 'js/views/wmatch.js', 'js/views/kupon.js', 'js/kayit.js', 'js/kupon.js', 'css/app.css']
     bad = []
     ver = None
     for f in files:
@@ -156,6 +156,19 @@ def collector_sample():
     return 'OK', f'örnek dosya OK (momentum {len(d["momentum"])}, şut {len(d["shots"])}, istatistik {len(d["stats"])})'
 
 
+# ---------- Kahin servisi (Canlı Karne + bildirimler) ----------
+def servis():
+    j, _ = get('https://api.github.com/repos/tuqitk-lgtm/kahin-proxy/contents/karne.json?ref=karne', headers={'Accept': 'application/vnd.github.raw+json'})
+    yas = (time.time() - datetime.datetime.fromisoformat(j['guncel'].replace('Z', '+00:00')).timestamp()) / 60
+    n = len(j.get('kayitlar') or [])
+    z = j.get('gun30') or {}
+    ana = z.get('ana') or [0, 0]
+    info = f'{n} kayıt, 30 günde {z.get("n", 0)} sonuçlanan maç, ana tahmin {ana[0]}/{ana[1]}'
+    if yas > 120: return 'HATA', f'karne {int(yas)} dk eski (kahin-servis iş akışı durmuş olabilir); {info}'
+    if yas > 45: return 'UYARI', f'karne {int(yas)} dk eski; {info}'
+    return 'OK', f'karne {int(yas)} dk önce güncellendi; {info}'
+
+
 if __name__ == '__main__':
     check('Yayındaki site', site)
     check('ESPN (skor, puan, fikstür)', espn)
@@ -164,6 +177,7 @@ if __name__ == '__main__':
     check('FotMob canlı liste', fotmob)
     check('FotMob toplayıcısı', collector)
     check('Toplayıcı dosya yapısı', collector_sample)
+    check('Kahin servisi (karne + bildirim)', servis)
     hata = [r for r in results if r['durum'] == 'HATA']
     uyari = [r for r in results if r['durum'] == 'UYARI']
     print(json.dumps({'zaman': datetime.datetime.now().isoformat(timespec='seconds'), 'hata': len(hata), 'uyari': len(uyari), 'sonuclar': results}, ensure_ascii=False))

@@ -1,0 +1,46 @@
+name: kahin-servis
+# Kahin servisi: maç öncesi tahmin kaydı (Canlı Karne), günün öne çıkanları ve ntfy bildirimleri
+# (ilk 11'ler, başlama, gol, kırmızı kart, devre, maç sonu, sabah özeti). Sonuçlar `karne` dalına yazılır.
+# ~5,5 saat çalışır, bitince kendini yeniden başlatır (GitHub'ın zamanlayıcısı gecikmeli). Cron yalnızca yedektir.
+on:
+  schedule:
+    - cron: '40 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/servis.mjs', 'bildirim.json', '.github/workflows/servis.yml']
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: kahin-servis
+  cancel-in-progress: true
+jobs:
+  servis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Uygulama kodunu ve önceki kayıtları al
+        run: |
+          git clone -q --depth 1 https://github.com/tuqitk-lgtm/kahin kahin-site
+          git clone -q --depth 1 -b karne "https://github.com/${GITHUB_REPOSITORY}.git" out || mkdir -p out
+          rm -rf out/.git
+      - name: Servis (5,5 saat)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SURE_DK: '325'
+          PUSH_KOMUT: >-
+            rm -rf .git && git init -q -b karne && git config user.name kahin-servis &&
+            git config user.email kahin-servis@users.noreply.github.com && git add -A &&
+            git commit -q -m "karne $(cat zaman.txt)" &&
+            git push -q --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" karne
+        run: node tools/servis.mjs kahin-site out
+      - name: Kendini yeniden başlat
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run kahin-servis -R "${GITHUB_REPOSITORY}" || echo "yeniden baslatilamadi, cron devralacak"
