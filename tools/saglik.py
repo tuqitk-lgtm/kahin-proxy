@@ -36,7 +36,7 @@ def today_ist():
 
 # ---------- yayındaki site ----------
 def site():
-    files = ['', 'sw.js', 'js/app.js', 'js/api.js', 'js/world.js', 'js/fmdetail.js', 'js/views/livepane.js', 'js/views/wmatch.js', 'js/views/kupon.js', 'js/kayit.js', 'js/kupon.js', 'css/app.css']
+    files = ['', 'sw.js', 'js/app.js', 'js/api.js', 'js/world.js', 'js/fmdetail.js', 'js/views/livepane.js', 'js/views/wmatch.js', 'js/views/kupon.js', 'js/kayit.js', 'js/kupon.js', 'js/takim.js', 'js/views/team.js', 'js/views/search.js', 'css/app.css']
     bad = []
     ver = None
     for f in files:
