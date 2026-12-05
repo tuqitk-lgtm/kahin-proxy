@@ -1,0 +1,10 @@
+[OK   ] Yayındaki site: sürüm 1.8.0, 15 dosya erişilebilir
+[OK   ] ESPN (skor, puan, fikstür): skor tablosu 3 maç, puan durumu 18 takım, fikstür OK
+[OK   ] ESPN olay akışı: 1474 olay, 973 koordinatlı
+[OK   ] Maçkolik canlı liste: 650 futbol maçı, alan yapısı aynı (saatsiz 0)
+[OK   ] FotMob canlı liste: FotMob API erişimi kapalı (401) — Aralık 2026 itibarıyla kimlik doğrulama istiyor; uygulamada kasıtlı devre dışı, Maçkolik + ESPN çalışıyor. Atlatmaya çalışma.
+[OK   ] FotMob toplayıcısı: toplayıcı devre dışı (FotMob API kapalı)
+[OK   ] Toplayıcı dosya yapısı: atlandı (FotMob API kapalı)
+[HATA ] Kahin servisi (karne + bildirim): HTTPError: HTTP Error 403: rate limit exceeded
+{"zaman": "2026-12-05T22:51:18", "hata": 1, "uyari": 0, "sonuclar": [{"kontrol": "Yayındaki site", "durum": "OK", "detay": "sürüm 1.8.0, 15 dosya erişilebilir"}, {"kontrol": "ESPN (skor, puan, fikstür)", "durum": "OK", "detay": "skor tablosu 3 maç, puan durumu 18 takım, fikstür OK"}, {"kontrol": "ESPN olay akışı", "durum": "OK", "detay": "1474 olay, 973 koordinatlı"}, {"kontrol": "Maçkolik canlı liste", "durum": "OK", "detay": "650 futbol maçı, alan yapısı aynı (saatsiz 0)"}, {"kontrol": "FotMob canlı liste", "durum": "OK", "detay": "FotMob API erişimi kapalı (401) — Aralık 2026 itibarıyla kimlik doğrulama istiyor; uygulamada kasıtlı devre dışı, Maçkolik + ESPN çalışıyor. Atlatmaya çalışma."}, {"kontrol": "FotMob toplayıcısı", "durum": "OK", "detay": "toplayıcı devre dışı (FotMob API kapalı)"}, {"kontrol": "Toplayıcı dosya yapısı", "durum": "OK", "detay": "atlandı (FotMob API kapalı)"}, {"kontrol": "Kahin servisi (karne + bildirim)", "durum": "HATA", "detay": "HTTPError: HTTP Error 403: rate limit exceeded"}]}
+cikis=1
